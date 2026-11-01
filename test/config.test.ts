@@ -33,3 +33,18 @@ Deno.test('one optional profile setting enables metadata without a pubkey or NIP
     assert.throws(() => loadConfig({ ...env, NAPSHOT_PROFILE: raw }), /Invalid NAPSHOT_PROFILE/);
   }
 });
+
+Deno.test('queue settings default to full backfill, parallel capture and anonymous previews', () => {
+  const config = loadConfig(env);
+  assert.equal(config.backfillSince, 0);
+  assert.equal(config.concurrency, 3);
+  assert.equal(config.previewIdentity, undefined);
+  const hex = 'c7ab58771eb451406ad6605d485f20a762f7c410c1daf19ba75bfed89fc612d5';
+  const npub = 'npub1c744sac7k3g5q6kkvpw5sheq5a3003qsc8d0rxa8t0ld387xzt2s058we7';
+  assert.equal(loadConfig({ ...env, NAPSHOT_PREVIEW_IDENTITY: npub }).previewIdentity, hex);
+  assert.equal(loadConfig({ ...env, NAPSHOT_PREVIEW_IDENTITY: hex }).previewIdentity, hex);
+  for (const patch of [{ NAPSHOT_PREVIEW_IDENTITY: 'nsec1abc' }, { NAPSHOT_PREVIEW_IDENTITY: 'ABC' },
+    { NAPSHOT_CONCURRENCY: '0' }, { NAPSHOT_BACKFILL_SINCE: '-1' }, { NAPSHOT_RESYNC_MS: '5' }]) {
+    assert.throws(() => loadConfig({ ...env, ...patch }));
+  }
+});
