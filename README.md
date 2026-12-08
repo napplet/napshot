@@ -25,9 +25,10 @@ Captures show the napplet's **first view with real data**. Napplets that declare
 (a required `R`, optional `O`, or legacy `requires` tag) are shown a configured read-only preview
 account (`NAPSHOT_PREVIEW_IDENTITY`); all others are signed out. Napplets that declare `relay`,
 `outbox` or `identity` get read-only access to the configured relays through the shell, and the
-screenshot waits until shell traffic into the napplet has gone quiet. Each label records the shell
-features its capture had in a `capture` tag; when the configuration grants more, the napplet is queued
-again and the superseded label is retracted with a NIP-09 deletion request. Snapshots (`5129`) are excluded.
+screenshot waits until every request the napplet sent the shell has been answered and traffic has gone
+quiet both ways. Each label records the shell features its capture had in a `capture` tag; when the
+configuration grants more, the napplet is queued again and the superseded label is retracted with a
+NIP-09 deletion request. Snapshots (`5129`) are excluded.
 
 ## Quick start
 
@@ -146,7 +147,7 @@ publication waits until the configured minimum is met.
 | `NAPSHOT_PREVIEW_IDENTITY` | Optional `npub` or hex public key shown read-only to napplets that declare the `identity` NAP (`R`, `O`, or `requires`); no signer is exposed |
 | `NAPSHOT_WIDTH`, `NAPSHOT_HEIGHT` | Capture dimensions, default `1200` × `750` |
 | `NAPSHOT_CAPTURE_DELAY_MS` | Minimum time the napplet runs before any screenshot, default `1500` |
-| `NAPSHOT_CAPTURE_IDLE_MS` | Quiet period on the shell bus that counts as settled, default `2000` |
+| `NAPSHOT_CAPTURE_IDLE_MS` | Quiet period on the shell bus, with no request awaiting its reply, that counts as settled, default `2000` |
 | `NAPSHOT_CAPTURE_SETTLE_MS` | Upper bound on waiting for the bus to settle, default `15000` |
 | `NAPSHOT_RECAPTURE_BEFORE` | Unix time; on startup, previews labeled before it are captured again and the old labels retracted (use after renderer, font or shell upgrades), default `0` |
 | `NAPSHOT_CAPTURE_TIMEOUT_MS` | Overall browser capture limit, default `60000` |

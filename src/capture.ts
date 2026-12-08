@@ -17,7 +17,7 @@ export interface CaptureOptions {
   height: number;
   /** Minimum time the napplet runs before any screenshot. */
   delayMs: number;
-  /** Quiet period on the shell bus (no messages reaching the napplet) that counts as settled. */
+  /** Quiet period on the shell bus (no messages in either direction, no request awaiting its reply) that counts as settled. */
   idleMs: number;
   /** Upper bound on waiting for the bus to settle, after `delayMs`. */
   settleMs: number;
@@ -28,13 +28,21 @@ export interface CaptureOptions {
   relays?: string[];
 }
 
+/** Most request ids either side of the boundary tracks; a napplet cannot grow them without limit. */
+const TRACKED_IDS = 4096;
+
 /**
  * Observes shell traffic from inside the napplet so the screenshot waits for data, not a stopwatch.
  * Window messages and transferred MessagePorts are the only channels across the Kehto boundary.
+ * Every correlation `id` the shell sends in is remembered, so a request can be matched to its reply.
  */
 const BUS_PROBE = `<script>(() => {
-  const bus = { count: 0, last: performance.now() };
-  const bump = () => { bus.count++; bus.last = performance.now(); };
+  const bus = { count: 0, last: performance.now(), answered: new Set() };
+  const bump = (event) => {
+    bus.count++; bus.last = performance.now();
+    const id = event?.data?.id;
+    if (typeof id === 'string' && id.length <= 256 && bus.answered.size < ${TRACKED_IDS}) bus.answered.add(id);
+  };
   addEventListener('message', bump, true);
   const port = MessagePort.prototype;
   const onmessage = Object.getOwnPropertyDescriptor(port, 'onmessage');
@@ -47,6 +55,28 @@ const BUS_PROBE = `<script>(() => {
   };
   Object.defineProperty(globalThis, '__napshotBus', { value: bus });
 })()</script>`;
+
+/**
+ * Runs in the shell page, which the opaque napplet frame cannot reach, and records what the napplet asks for.
+ * A message with a correlation `id` is a request awaiting its reply. Subscriptions (`subId`) stream with no
+ * end marker on every NAP, and `.result`/`.error` messages answer the shell, so neither is awaited; a
+ * `.cancel`, `.close` or `.unsubscribe` carries the id of the request it withdraws, which then is not awaited either.
+ */
+function watchEgress(limit: number): void {
+  const egress = { last: performance.now(), requests: new Set<string>() };
+  const correlated = (data: { type?: unknown; id?: unknown; subId?: unknown } | null): data is { type: string; id: string } =>
+    typeof data === 'object' && data !== null && typeof data.type === 'string' && typeof data.id === 'string'
+    && data.id.length <= 256 && data.subId === undefined && !/\.(result|error)$/.test(data.type);
+  addEventListener('message', (event) => {
+    const frame = document.querySelector<HTMLIFrameElement>('#napplet-frame');
+    if (!frame || event.source !== frame.contentWindow) return;
+    egress.last = performance.now();
+    if (!correlated(event.data)) return;
+    if (/\.(cancel|close|unsubscribe)$/.test(event.data.type)) egress.requests.delete(event.data.id);
+    else if (egress.requests.size < limit) egress.requests.add(event.data.id);
+  }, true);
+  Object.defineProperty(globalThis, '__napshotEgress', { value: egress });
+}
 
 /** Render verified HTML in a fresh Paja shell and return only its iframe PNG. */
 export async function capture(html: Buffer, options: CaptureOptions): Promise<Buffer> {
@@ -141,6 +171,7 @@ async function renderFrame(browser: Browser, url: string, options: CaptureOption
   context.on('page', (popup) => { void popup.close(); });
   page.on('dialog', (dialog) => { void dialog.dismiss(); });
   page.setDefaultTimeout(options.timeoutMs);
+  await page.addInitScript(watchEgress, TRACKED_IDS);
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: options.timeoutMs });
   await page.waitForFunction(() => Boolean(document.querySelector<HTMLIFrameElement>('#napplet-frame')?.srcdoc));
   return screenshotFrame(page, options);
@@ -165,17 +196,28 @@ async function screenshotFrame(page: Page, options: CaptureOptions): Promise<Buf
   return frame.screenshot({ type: 'png', timeout: options.timeoutMs });
 }
 
-/** Wait until shell traffic into the napplet has been quiet for `idleMs`, or `settleMs` has elapsed. */
+/**
+ * Wait until every request the napplet sent has had a reply and the bus has been quiet both ways for `idleMs`,
+ * or `settleMs` has elapsed. A napplet waiting on a slow relay query sends nothing and receives nothing, so
+ * silence alone would screenshot its loading state.
+ */
 async function settle(page: Page, options: CaptureOptions): Promise<void> {
   const deadline = Date.now() + options.settleMs;
   const body = page.locator('#napplet-frame').contentFrame().locator('body');
   while (Date.now() < deadline) {
-    const quiet = await body.evaluate(() => {
-      const bus = (globalThis as { __napshotBus?: { last: number } }).__napshotBus;
-      return bus ? performance.now() - bus.last : Infinity;
+    // Each side measures elapsed time on its own clock; the frame and the page have different time origins.
+    const egress = await page.evaluate(() => {
+      const state = (globalThis as { __napshotEgress?: { last: number; requests: Set<string> } }).__napshotEgress;
+      return state ? { quiet: performance.now() - state.last, requests: [...state.requests] } : { quiet: Infinity, requests: [] };
     });
-    if (quiet >= options.idleMs) return;
-    await page.waitForTimeout(Math.min(250, Math.max(50, options.idleMs - quiet)));
+    const ingress = await body.evaluate((_body, requests: string[]) => {
+      const bus = (globalThis as { __napshotBus?: { last: number; answered: Set<string> } }).__napshotBus;
+      if (!bus) return { quiet: Infinity, waiting: 0 };
+      return { quiet: performance.now() - bus.last, waiting: requests.filter(id => !bus.answered.has(id)).length };
+    }, egress.requests);
+    const quiet = Math.min(egress.quiet, ingress.quiet);
+    if (!ingress.waiting && quiet >= options.idleMs) return;
+    await page.waitForTimeout(ingress.waiting ? 100 : Math.min(250, Math.max(50, options.idleMs - quiet)));
   }
 }
 
