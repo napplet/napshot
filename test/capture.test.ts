@@ -105,6 +105,39 @@ Deno.test('the shell reads only the listed relays, and the screenshot waits for 
   } finally { await listed.close(); await unlisted.close(); }
 });
 
+Deno.test('a request still awaiting its reply holds the screenshot, however long the bus stays quiet', async () => {
+  const relay = await relayFixture();
+  const note = finalizeEvent({ kind: 1, created_at: 1700000000, content: 'hello', tags: [] }, generateSecretKey());
+  relay.events.push(note);
+  // The reply lands well after delayMs + idleMs; nothing crosses the bus while the napplet waits for it.
+  relay.behavior.queryDelayMs = 1500;
+  const html = Buffer.from(`<!doctype html><html><body style="margin:0;min-height:100vh;background:rgb(220,10,10)">
+    <script>
+      window.napplet.relay.query({ kinds: [1] }).then((events) => {
+        if (events.length) document.body.style.background = 'rgb(20,180,80)';
+      });
+    </script></body></html>`);
+  try {
+    const shot = await capture(html, { ...options, delayMs: 100, idleMs: 300, settleMs: 6000, relays: [relay.url] });
+    assert.deepEqual(await pixel(shot), [20, 180, 80, 255], 'the slow reply reached the napplet before the screenshot');
+    const hasty = await capture(html, { ...options, delayMs: 100, idleMs: 300, settleMs: 0, relays: [relay.url] });
+    assert.deepEqual(await pixel(hasty), [220, 10, 10, 255], 'without settling the napplet is still loading');
+  } finally { await relay.close(); }
+});
+
+async function pixel(png: Buffer): Promise<number[]> {
+  const browser = await chromium.launch({ executablePath: options.executablePath, chromiumSandbox: true });
+  try {
+    const page = await browser.newPage();
+    return await page.evaluate(async (encoded) => {
+      const image = new Image(); image.src = `data:image/png;base64,${encoded}`; await image.decode();
+      const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+      const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
+      return Array.from(context.getImageData(160, 100, 1, 1).data);
+    }, png.toString('base64'));
+  } finally { await browser.close(); }
+}
+
 Deno.test('capture blocks HTTP and WebSocket egress from a hostile artifact', async () => {
   let requests = 0;
   const sink = createServer((_request, response) => { requests++; response.end('leaked'); });

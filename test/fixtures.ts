@@ -30,7 +30,7 @@ export async function relayFixture() {
   const published: Event[] = [];
   const queries: Filter[] = [];
   const sockets = new Set<Duplex>();
-  const behavior = { query: 'normal', publish: 'accept', duplicates: false, rejectKinds: [] as number[], maxLimit: Infinity };
+  const behavior = { query: 'normal', publish: 'accept', duplicates: false, rejectKinds: [] as number[], maxLimit: Infinity, queryDelayMs: 0 };
   const subscriptions = new Map<string, { socket: Duplex; filter: Filter }>();
   /** Store an event and stream it to open subscriptions, as a relay does after EOSE. */
   const deliver = (event: Event) => {
@@ -40,21 +40,26 @@ export async function relayFixture() {
     }
   };
   const server = createServer((_request, response) => response.writeHead(426).end());
+  /** Answer a REQ with stored events then EOSE, and keep it open as a live subscription. */
+  const answer = (socket: Duplex, frame: unknown[]) => {
+    const id = frame[1]; const filter = frame[2] as Filter;
+    queries.push(filter);
+    if (behavior.query === 'silent') return;
+    if (behavior.query === 'closed') { socket.write(encode(['CLOSED', id, 'unavailable'])); return; }
+    const matched = events.filter(event => matchFilter(filter, event))
+      .sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id))
+      .slice(0, Math.min(filter.limit ?? 500, behavior.maxLimit));
+    for (const event of matched) {
+      socket.write(encode(['EVENT', id, event]));
+      if (behavior.duplicates) socket.write(encode(['EVENT', id, event]));
+    }
+    socket.write(encode(['EOSE', id]));
+    subscriptions.set(id as string, { socket, filter });
+  };
   const handle = (socket: Duplex, frame: unknown[]) => {
     if (frame[0] === 'REQ') {
-      const id = frame[1]; const filter = frame[2] as Filter;
-      queries.push(filter);
-      if (behavior.query === 'silent') return;
-      if (behavior.query === 'closed') { socket.write(encode(['CLOSED', id, 'unavailable'])); return; }
-      const matched = events.filter(event => matchFilter(filter, event))
-        .sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id))
-        .slice(0, Math.min(filter.limit ?? 500, behavior.maxLimit));
-      for (const event of matched) {
-        socket.write(encode(['EVENT', id, event]));
-        if (behavior.duplicates) socket.write(encode(['EVENT', id, event]));
-      }
-      socket.write(encode(['EOSE', id]));
-      subscriptions.set(id as string, { socket, filter });
+      const delay = behavior.queryDelayMs;
+      if (delay) setTimeout(() => { if (!socket.destroyed) answer(socket, frame); }, delay); else answer(socket, frame);
     }
     if (frame[0] === 'CLOSE') subscriptions.delete(frame[1] as string);
     if (frame[0] === 'EVENT') {
