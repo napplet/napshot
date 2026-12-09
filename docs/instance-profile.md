@@ -7,7 +7,7 @@ relay list:
 NAPSHOT_PROFILE='{"name":"napshot","display_name":"Napshot","about":"Automated napplet previews","nip05":"napshot@example.com","bot":true}'
 ```
 
-In the container platform, paste the JSON object as the value without the surrounding shell
+In a container platform's environment settings, paste the JSON object as the value without the surrounding shell
 single quotes. Mark it literal and runtime-only, save, and redeploy.
 `name`, `display_name`, and `bot` default to `napshot`, `Napshot`, and `true`, so
 an instance can start with just `{"about":"Your bio","nip05":"you@example.com"}`.
@@ -50,14 +50,7 @@ Keep the signing key and data volume stable. This configuration owns the
 instance metadata; coordinate external edits using the same key. Local event
 timestamps cannot account for a newer version independently published elsewhere.
 
-## deployment instance
-
-The public metadata is tracked in
-[`deploy/deployment.json`](../deploy/deployment.json) and applied by
-`./deployment napshot deploy` from the deployment repository. It describes **Napshot**,
-sets `bot: true` and `nip05: napshot@napplet.run`, and omits `website`. Future
-deploys restore that profile from the manifest; edit it there to change the
-desired identity. The instance uses its existing private key in the container platform.
+## Verify
 
 Verify both events by querying the configured relays with the instance's public
 key and kinds `[0, 10002]`, then validate their IDs and signatures. A positive

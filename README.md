@@ -164,22 +164,23 @@ origins do not prove independent infrastructure ownership.
 For an instance profile, set `NAPSHOT_PROFILE` to a JSON object containing its bio,
 name, NIP-05 address, and any other public metadata. The service derives its signer
 and relay list automatically. See the [instance identity guide](docs/instance-profile.md)
-for the single-setting pattern, durable publication, retries, and deployment profile.
+for the single-setting pattern, durable publication, and retries.
 
 ## Operations
 
 ### Deploy in a container
 
-The [Dockerfile](Dockerfile) and [compose file](compose.yaml) covers the container deployment, persistent
-storage, and exact environment settings. The first deployment serves the page
-with the worker disabled; add your signing key and endpoints in the container platform, set
-`NAPSHOT_SITE_ONLY=false`, and redeploy to start processing manifests.
+`Dockerfile` and `compose.yaml` run the worker as UID 1000 with Debian Chromium, its sandbox
+enabled through `deploy/chromium-seccomp.json`, and SQLite in the `napshot-data` volume at
+`/app/data`. Run one replica per data volume. The first start serves the page with the worker
+disabled; supply `NAPSHOT_SECRET_KEY`, `NAPSHOT_RELAYS` and `NAPSHOT_BLOSSOM_SERVERS` as runtime
+secrets, set `NAPSHOT_SITE_ONLY=false`, and restart to begin processing manifests. Keep the
+signing key stable across restarts and never put it in the image or build arguments.
 
 ### Run persistently
 
 Use the [systemd user-service template](deploy/napshot.service). Update `WorkingDirectory`
-and `EnvironmentFile` to your clone location: the template uses `~/napshot`,
-while the quick start creates `napshot/`. Set `ExecStart` to an absolute Deno binary
+and `EnvironmentFile` to your clone location: the template uses `~/napshot`, as the quick start creates. Set `ExecStart` to an absolute Deno binary
 if your installation is outside the service PATH.
 
 ```sh
