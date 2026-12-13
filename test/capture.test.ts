@@ -138,6 +138,16 @@ async function pixel(png: Buffer): Promise<number[]> {
   } finally { await browser.close(); }
 }
 
+Deno.test('Paja isolates native WebRTC before napplet code runs', async () => {
+  const html = Buffer.from(`<body style="margin:0;min-height:100vh;background:rgb(220,10,10)">
+    <script>
+      if (window.napplet && !window.RTCPeerConnection && !window.webkitRTCPeerConnection && !window.RTCDataChannel) {
+        document.body.style.background = 'rgb(20,180,80)';
+      }
+    </script></body>`);
+  assert.deepEqual(await pixel(await capture(html, options)), [20, 180, 80, 255]);
+});
+
 Deno.test('capture blocks HTTP and WebSocket egress from a hostile artifact', async () => {
   let requests = 0;
   const sink = createServer((_request, response) => { requests++; response.end('leaked'); });
